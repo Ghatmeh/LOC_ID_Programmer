@@ -1,0 +1,29 @@
+# J-Link Script for NRF52840 Programming
+# سكريبت J-Link لبرمجة NRF52840
+
+# تحديد الجهاز
+device NRF52840_xxAA_REV2
+
+# سرعة الاتصال (kHz)
+speed 4000
+
+# الاتصال بالجهاز
+connect
+
+# عرض معلومات الجهاز
+showdesc device
+
+# مسح الشريحة
+erase
+
+# البرمجة (يتم استبدال program.hex بالملف المطلوب)
+loadfile program.hex
+
+# التحقق
+verifyfile program.hex
+
+# إعادة تشغيل
+reset
+
+# قطع الاتصال والخروج
+exit

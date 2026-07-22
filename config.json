@@ -1,0 +1,9 @@
+{
+    "jlink_speed": 4000,
+    "device": "NRF52840_xxAA_REV2",
+    "retry_count": 3,
+    "timeout": 30,
+    "verify_after_programming": true,
+    "erase_before_programming": true,
+    "connection_timeout": 5
+}

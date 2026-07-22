@@ -1,0 +1,8 @@
+pyserial==3.5
+PyQt5==5.15.7
+PyQt5-sip==12.11.0
+PyInstaller==5.13.2
+colorama==0.4.6
+tqdm==4.65.0
+python-dotenv==1.0.0
+requests==2.31.0
