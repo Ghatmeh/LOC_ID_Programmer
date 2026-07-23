@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-J-Link Interface Module
-واجهة للتحكم في مبرمجة J-Link
+Nordic Semiconductor NRF52840 J-Link Interface Module
+واجهة للتحكم في برمجة NRF52840 عبر مبرمجة J-Link باستخدام أدوات Nordic الرسمية
 """
 
 import subprocess
@@ -10,18 +10,19 @@ import os
 import platform
 import logging
 from pathlib import Path
-from typing import Optional, Dict, List
+from typing import Optional, Dict, List, Tuple
 import tempfile
+import time
 
 logger = logging.getLogger(__name__)
 
 
-class JLinkInterface:
-    """واجهة التحكم في J-Link"""
+class NRFJLinkInterface:
+    """واجهة التحكم في NRF52840 عبر J-Link باستخدام nrfjprog"""
     
     def __init__(self, device: str = "NRF52840_xxAA_REV2", speed: int = 4000):
         """
-        تهيئة واجهة J-Link
+        تهيئة واجهة NRF52840
         
         Args:
             device: اسم الجهاز (NRF52840_xxAA_REV2)
@@ -29,234 +30,34 @@ class JLinkInterface:
         """
         self.device = device
         self.speed = speed
+        self.nrfjprog_exe = self.find_nrfjprog()
         self.jlink_exe = self.find_jlink()
+        self.nrf_tools_path = self.find_nrf_tools()
         
-    def find_jlink(self) -> Optional[str]:
-        """البحث عن مسار تثبيت J-Link"""
+    def find_nrf_tools(self) -> Optional[str]:
+        """البحث عن مسار Nordic Semiconductor nrf-command-line-tools"""
         system = platform.system()
         
         if system == "Windows":
             possible_paths = [
-                r"C:\Program Files\SEGGER\J-Link\JLinkExe.exe",
-                r"C:\Program Files (x86)\SEGGER\J-Link\JLinkExe.exe",
+                r"C:\Program Files\Nordic Semiconductor\nrf-command-line-tools\bin",
+                r"C:\Program Files (x86)\Nordic Semiconductor\nrf-command-line-tools\bin",
             ]
         elif system == "Linux":
             possible_paths = [
-                "/opt/SEGGER/J-Link/JLinkExe",
-                "/usr/bin/JLinkExe",
+                "/opt/nrf-command-line-tools/bin",
+                "/usr/local/nrf-command-line-tools/bin",
             ]
         elif system == "Darwin":  # macOS
             possible_paths = [
-                "/Applications/SEGGER/J-Link/JLinkExe",
+                "/Applications/Nordic Semiconductor/nrf-command-line-tools/bin",
             ]
         else:
             return None
         
         for path in possible_paths:
             if Path(path).exists():
-                logger.info(f"وجد J-Link في: {path}")
+                logger.info(f"🎯 وجدت أدوات Nordic في: {path}")
                 return path
         
-        logger.warning("لم يتم العثور على J-Link. يرجى التثبيت من: https://www.segger.com/downloads/jlink")
-        return None
-    
-    def is_connected(self) -> bool:
-        """التحقق من اتصال J-Link"""
-        if not self.jlink_exe:
-            return False
-        
-        try:
-            # إنشاء سكريبت للتحقق من الاتصال
-            script = """connect
-showdesc device
-exit
-"""
-            
-            result = self._run_jlink_script(script, timeout=5)
-            return result and "connected" in result.lower()
-        except Exception as e:
-            logger.error(f"خطأ في التحقق من الاتصال: {e}")
-            return False
-    
-    def get_device_info(self) -> str:
-        """الحصول على معلومات الجهاز"""
-        if not self.jlink_exe:
-            return "J-Link غير مثبت"
-        
-        try:
-            script = f"""device {self.device}
-connect
-showdesc device
-exit
-"""
-            result = self._run_jlink_script(script, timeout=5)
-            return result.split('\n')[0] if result else "معلومات غير متاحة"
-        except Exception as e:
-            return f"خطأ: {str(e)[:50]}"
-    
-    def erase_chip(self) -> bool:
-        """مسح شريحة NRF52840"""
-        logger.info("جاري مسح الشريحة...")
-        
-        script = f"""device {self.device}
-speed {self.speed}
-connect
-erase
-exit
-"""
-        
-        try:
-            result = self._run_jlink_script(script, timeout=30)
-            success = result and ("erase" in result.lower() or "successful" in result.lower())
-            if success:
-                logger.info("✅ تم مسح الشريحة بنجاح")
-            else:
-                logger.error("❌ فشل مسح الشريحة")
-            return success
-        except Exception as e:
-            logger.error(f"خطأ في المسح: {e}")
-            return False
-    
-    def program_file(self, hex_file: str) -> bool:
-        """برمجة ملف HEX أو BIN إلى الشريحة"""
-        if not Path(hex_file).exists():
-            logger.error(f"الملف غير موجود: {hex_file}")
-            return False
-        
-        logger.info(f"جاري برمجة الملف: {hex_file}")
-        
-        script = f"""device {self.device}
-speed {self.speed}
-connect
-loadfile {hex_file}
-exit
-"""
-        
-        try:
-            result = self._run_jlink_script(script, timeout=60)
-            success = result and ("loadfile" in result.lower() or "successful" in result.lower())
-            if success:
-                logger.info("✅ تم البرمجة بنجاح")
-            else:
-                logger.error("❌ فشلت البرمجة")
-            return success
-        except Exception as e:
-            logger.error(f"خطأ في البرمجة: {e}")
-            return False
-    
-    def verify_file(self, hex_file: str) -> bool:
-        """التحقق من البيانات المبرمجة"""
-        if not Path(hex_file).exists():
-            logger.error(f"الملف غير موجود: {hex_file}")
-            return False
-        
-        logger.info(f"جاري التحقق من الملف: {hex_file}")
-        
-        script = f"""device {self.device}
-speed {self.speed}
-connect
-verifyfile {hex_file}
-exit
-"""
-        
-        try:
-            result = self._run_jlink_script(script, timeout=60)
-            success = result and ("verify" in result.lower() or "successful" in result.lower())
-            if success:
-                logger.info("✅ تم التحقق بنجاح")
-            else:
-                logger.error("❌ فشل التحقق")
-            return success
-        except Exception as e:
-            logger.error(f"خطأ في التحقق: {e}")
-            return False
-    
-    def read_memory(self, address: int, length: int) -> Optional[bytes]:
-        """قراءة الذاكرة من الشريحة"""
-        logger.info(f"جاري قراءة الذاكرة من 0x{address:X} بطول {length} بايت")
-        
-        script = f"""device {self.device}
-speed {self.speed}
-connect
-savebinary memory.bin 0x{address:X} {length}
-exit
-"""
-        
-        try:
-            self._run_jlink_script(script, timeout=30)
-            if Path("memory.bin").exists():
-                with open("memory.bin", "rb") as f:
-                    data = f.read()
-                Path("memory.bin").unlink()
-                return data
-        except Exception as e:
-            logger.error(f"خطأ في القراءة: {e}")
-        
-        return None
-    
-    def reset_device(self) -> bool:
-        """إعادة تشغيل الشريحة"""
-        logger.info("جاري إعادة تشغيل الشريحة...")
-        
-        script = f"""device {self.device}
-speed {self.speed}
-connect
-reset
-exit
-"""
-        
-        try:
-            result = self._run_jlink_script(script, timeout=10)
-            logger.info("✅ تم إعادة التشغيل")
-            return True
-        except Exception as e:
-            logger.error(f"خطأ في إعادة التشغيل: {e}")
-            return False
-    
-    def _run_jlink_script(self, script: str, timeout: int = 30) -> Optional[str]:
-        """تشغيل سكريبت J-Link"""
-        if not self.jlink_exe:
-            raise RuntimeError("J-Link غير مثبت")
-        
-        try:
-            # إنشاء ملف سكريبت مؤقت
-            with tempfile.NamedTemporaryFile(
-                mode='w',
-                suffix='.jlink',
-                delete=False,
-                encoding='utf-8'
-            ) as f:
-                f.write(script)
-                script_file = f.name
-            
-            # تشغيل J-Link
-            cmd = [self.jlink_exe, "-CommanderScript", script_file]
-            
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout
-            )
-            
-            # حذف الملف المؤقت
-            Path(script_file).unlink()
-            
-            output = result.stdout + result.stderr
-            logger.debug(f"خرج J-Link:\n{output}")
-            
-            return output
-        
-        except subprocess.TimeoutExpired:
-            logger.error(f"انتهت مهلة الانتظار بعد {timeout} ثانية")
-            raise
-        except Exception as e:
-            logger.error(f"خطأ في تشغيل السكريبت: {e}")
-            raise
-
-
-if __name__ == "__main__":
-    # اختبار الواجهة
-    jlink = JLinkInterface()
-    print(f"J-Link متصل: {jlink.is_connected()}")
-    print(f"معلومات الجهاز: {jlink.get_device_info()}")
+        logger.warning(\"❌ لم يتم العثور على Nordic Semiconductor nrf-command-line-tools\")\n        logger.warning(\"📥 يرجى التثبيت من: https://www.nordicsemi.com/Products/Development-tools/nrf-command-line-tools\")\n        return None\n    \n    def find_nrfjprog(self) -> Optional[str]:\n        \"\"\"البحث عن nrfjprog executable\"\"\"\n        system = platform.system()\n        \n        if system == \"Windows\":\n            possible_paths = [\n                r\"C:\\Program Files\\Nordic Semiconductor\\nrf-command-line-tools\\bin\\nrfjprog.exe\",\n                r\"C:\\Program Files (x86)\\Nordic Semiconductor\\nrf-command-line-tools\\bin\\nrfjprog.exe\",\n            ]\n        elif system == \"Linux\":\n            possible_paths = [\n                \"/opt/nrf-command-line-tools/bin/nrfjprog\",\n                \"/usr/local/nrf-command-line-tools/bin/nrfjprog\",\n            ]\n        elif system == \"Darwin\":  # macOS\n            possible_paths = [\n                \"/Applications/Nordic Semiconductor/nrf-command-line-tools/bin/nrfjprog\",\n            ]\n        else:\n            return None\n        \n        for path in possible_paths:\n            if Path(path).exists():\n                logger.info(f\"✅ وجد nrfjprog في: {path}\")\n                return path\n        \n        logger.warning(\"⚠️ لم يتم العثور على nrfjprog. يرجى التثبيت من: https://www.nordicsemi.com/Products/Development-tools/nrf-command-line-tools\")\n        return None\n    \n    def find_jlink(self) -> Optional[str]:\n        \"\"\"البحث عن مسار تثبيت J-Link\"\"\"\n        system = platform.system()\n        \n        if system == \"Windows\":\n            possible_paths = [\n                r\"C:\\Program Files\\SEGGER\\J-Link\\JLinkExe.exe\",\n                r\"C:\\Program Files (x86)\\SEGGER\\J-Link\\JLinkExe.exe\",\n            ]\n        elif system == \"Linux\":\n            possible_paths = [\n                \"/opt/SEGGER/J-Link/JLinkExe\",\n                \"/usr/bin/JLinkExe\",\n            ]\n        elif system == \"Darwin\":  # macOS\n            possible_paths = [\n                \"/Applications/SEGGER/J-Link/JLinkExe\",\n            ]\n        else:\n            return None\n        \n        for path in possible_paths:\n            if Path(path).exists():\n                logger.info(f\"✅ وجد J-Link في: {path}\")\n                return path\n        \n        logger.warning(\"⚠️ لم يتم العثور على J-Link. يرجى التثبيت من: https://www.segger.com/downloads/jlink\")\n        return None\n    \n    def is_connected(self) -> bool:\n        \"\"\"التحقق من اتصال J-Link والجهاز\"\"\"\n        if not self.nrfjprog_exe:\n            logger.error(\"❌ nrfjprog غير مثبت\")\n            return False\n        \n        try:\n            # استخدام nrfjprog --com-list للتحقق من الأجهزة المتصلة\n            cmd = [self.nrfjprog_exe, \"--com-list\"]\n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=10\n            )\n            \n            output = result.stdout + result.stderr\n            logger.debug(f\"نتيجة التحقق من الاتصال:\\n{output}\")\n            \n            # التحقق من وجود أي جهاز متصل\n            is_connected = \"J-Link\" in output or \"Device\" in output or result.returncode == 0\n            \n            if is_connected:\n                logger.info(\"✅ تم اكتشاف جهاز متصل\")\n            else:\n                logger.warning(\"⚠️ لم يتم اكتشاف أي جهاز\")\n            \n            return is_connected\n        \n        except subprocess.TimeoutExpired:\n            logger.error(\"❌ انتهت مهلة التحقق من الاتصال\")\n            return False\n        except Exception as e:\n            logger.error(f\"❌ خطأ في التحقق من الاتصال: {e}\")\n            return False\n    \n    def get_device_info(self) -> str:\n        \"\"\"الحصول على معلومات الجهاز المتصل\"\"\"\n        if not self.nrfjprog_exe:\n            return \"❌ nrfjprog غير مثبت\"\n        \n        try:\n            # الحصول على قائمة الأجهزة\n            cmd = [self.nrfjprog_exe, \"--com-list\"]\n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=10\n            )\n            \n            output = result.stdout + result.stderr\n            logger.debug(f\"معلومات الجهاز:\\n{output}\")\n            \n            # استخراج أول سطر يحتوي على معلومات الجهاز\n            lines = output.strip().split('\\n')\n            for line in lines:\n                if 'J-Link' in line or 'Device' in line or 'COM' in line:\n                    return line.strip()\n            \n            return \"معلومات الجهاز المتصل\" if result.returncode == 0 else \"❌ لم يتم الحصول على معلومات\"\n        \n        except Exception as e:\n            logger.error(f\"❌ خطأ في الحصول على معلومات الجهاز: {e}\")\n            return f\"❌ خطأ: {str(e)[:50]}\"\n    \n    def erase_chip(self) -> bool:\n        \"\"\"مسح شريحة NRF52840 بالكامل\"\"\"\n        if not self.nrfjprog_exe:\n            logger.error(\"❌ nrfjprog غير مثبت\")\n            return False\n        \n        logger.info(\"🗑️ جاري مسح الشريحة...\")\n        \n        try:\n            # أمر مسح الشريحة بالكامل\n            cmd = [self.nrfjprog_exe, \"--erase-all\", \"-f\", \"NRF52\"]\n            \n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=120\n            )\n            \n            output = result.stdout + result.stderr\n            logger.debug(f\"نتيجة المسح:\\n{output}\")\n            \n            if result.returncode == 0:\n                logger.info(\"✅ تم مسح الشريحة بنجاح\")\n                return True\n            else:\n                logger.error(f\"❌ فشل مسح الشريحة: {output}\")\n                return False\n        \n        except subprocess.TimeoutExpired:\n            logger.error(\"❌ انتهت مهلة المسح\")\n            return False\n        except Exception as e:\n            logger.error(f\"❌ خطأ في المسح: {e}\")\n            return False\n    \n    def program_file(self, hex_file: str) -> bool:\n        \"\"\"برمجة ملف HEX إلى الشريحة\"\"\"\n        if not Path(hex_file).exists():\n            logger.error(f\"❌ الملف غير موجود: {hex_file}\")\n            return False\n        \n        if not self.nrfjprog_exe:\n            logger.error(\"❌ nrfjprog غير مثبت\")\n            return False\n        \n        logger.info(f\"📝 جاري برمجة الملف: {Path(hex_file).name}\")\n        \n        try:\n            # أمر البرمجة\n            cmd = [\n                self.nrfjprog_exe,\n                \"--program\", hex_file,\n                \"-f\", \"NRF52\",\n                \"--sectorerase\",\n                \"--log\",  # تفعيل السجلات\n            ]\n            \n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=300\n            )\n            \n            output = result.stdout + result.stderr\n            logger.debug(f\"نتيجة البرمجة:\\n{output}\")\n            \n            if result.returncode == 0:\n                logger.info(\"✅ تم البرمجة بنجاح\")\n                return True\n            else:\n                logger.error(f\"❌ فشلت البرمجة: {output}\")\n                return False\n        \n        except subprocess.TimeoutExpired:\n            logger.error(\"❌ انتهت مهلة البرمجة\")\n            return False\n        except Exception as e:\n            logger.error(f\"❌ خطأ في البرمجة: {e}\")\n            return False\n    \n    def verify_file(self, hex_file: str) -> bool:\n        \"\"\"التحقق من البيانات المبرمجة\"\"\"\n        if not Path(hex_file).exists():\n            logger.error(f\"❌ الملف غير موجود: {hex_file}\")\n            return False\n        \n        if not self.nrfjprog_exe:\n            logger.error(\"❌ nrfjprog غير مثبت\")\n            return False\n        \n        logger.info(f\"✓ جاري التحقق من الملف: {Path(hex_file).name}\")\n        \n        try:\n            # أمر التحقق\n            cmd = [\n                self.nrfjprog_exe,\n                \"--verify\", hex_file,\n                \"-f\", \"NRF52\",\n                \"--log\",\n            ]\n            \n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=300\n            )\n            \n            output = result.stdout + result.stderr\n            logger.debug(f\"نتيجة التحقق:\\n{output}\")\n            \n            if result.returncode == 0:\n                logger.info(\"✅ تم التحقق بنجاح - البيانات صحيحة\")\n                return True\n            else:\n                logger.error(f\"❌ فشل التحقق: {output}\")\n                return False\n        \n        except subprocess.TimeoutExpired:\n            logger.error(\"❌ انتهت مهلة التحقق\")\n            return False\n        except Exception as e:\n            logger.error(f\"❌ خطأ في التحقق: {e}\")\n            return False\n    \n    def reset_device(self) -> bool:\n        \"\"\"إعادة تشغيل الشريحة\"\"\"\n        if not self.nrfjprog_exe:\n            logger.error(\"❌ nrfjprog غير مثبت\")\n            return False\n        \n        logger.info(\"🔄 جاري إعادة تشغيل الشريحة...\")\n        \n        try:\n            # أمر إعادة التشغيل\n            cmd = [\n                self.nrfjprog_exe,\n                \"--reset\",\n                \"-f\", \"NRF52\",\n            ]\n            \n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=30\n            )\n            \n            if result.returncode == 0:\n                logger.info(\"✅ تم إعادة التشغيل بنجاح\")\n                return True\n            else:\n                logger.error(f\"❌ فشل إعادة التشغيل: {result.stderr}\")\n                return False\n        \n        except Exception as e:\n            logger.error(f\"❌ خطأ في إعادة التشغيل: {e}\")\n            return False\n    \n    def read_memory(self, address: int, length: int) -> Optional[bytes]:\n        \"\"\"قراءة الذاكرة من الشريحة\"\"\"\n        if not self.nrfjprog_exe:\n            logger.error(\"❌ nrfjprog غير مثبت\")\n            return None\n        \n        logger.info(f\"📖 جاري قراءة الذاكرة من 0x{address:X} بطول {length} بايت\")\n        \n        try:\n            output_file = \"memory_dump.bin\"\n            \n            # أمر قراءة الذاكرة\n            cmd = [\n                self.nrfjprog_exe,\n                \"--memrd\", f\"0x{address:X}\", str(length),\n                \"-f\", \"NRF52\",\n                \"--output\", output_file,\n            ]\n            \n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=60\n            )\n            \n            if result.returncode == 0 and Path(output_file).exists():\n                with open(output_file, \"rb\") as f:\n                    data = f.read()\n                Path(output_file).unlink()\n                logger.info(f\"✅ تم قراءة {len(data)} بايت\")\n                return data\n            else:\n                logger.error(f\"❌ فشلت القراءة: {result.stderr}\")\n                return None\n        \n        except Exception as e:\n            logger.error(f\"❌ خطأ في القراءة: {e}\")\n            return None\n    \n    def program_and_verify(self, hex_file: str) -> Tuple[bool, str]:\n        \"\"\"برمجة والتحقق من الملف (عملية متكاملة)\"\"\"\n        if not self.nrfjprog_exe:\n            return False, \"❌ nrfjprog غير مثبت\"\n        \n        if not Path(hex_file).exists():\n            return False, f\"❌ الملف غير موجود: {hex_file}\"\n        \n        logger.info(\"🚀 بدء عملية البرمجة المتكاملة...\")\n        \n        try:\n            # برمجة والتحقق في أمر واحد\n            cmd = [\n                self.nrfjprog_exe,\n                \"--program\", hex_file,\n                \"--verify\",  # التحقق تلقائياً\n                \"-f\", \"NRF52\",\n                \"--sectorerase\",\n                \"--log\",\n            ]\n            \n            result = subprocess.run(\n                cmd,\n                capture_output=True,\n                text=True,\n                timeout=300\n            )\n            \n            output = result.stdout + result.stderr\n            logger.debug(f\"نتيجة العملية:\\n{output}\")\n            \n            if result.returncode == 0:\n                msg = \"✅ تمت البرمجة والتحقق بنجاح\"\n                logger.info(msg)\n                return True, msg\n            else:\n                msg = f\"❌ فشلت العملية: {output}\"\n                logger.error(msg)\n                return False, msg\n        \n        except subprocess.TimeoutExpired:\n            msg = \"❌ انتهت مهلة العملية\"\n            logger.error(msg)\n            return False, msg\n        except Exception as e:\n            msg = f\"❌ خطأ: {e}\"\n            logger.error(msg)\n            return False, msg\n\n\n# للتوافقية مع الأكواد القديمة\nJLinkInterface = NRFJLinkInterface\n\n\nif __name__ == \"__main__\":\n    # اختبار الواجهة\n    logger.setLevel(logging.INFO)\n    nrf = NRFJLinkInterface()\n    print(f\"🔍 البحث عن الأدوات...\")\n    print(f\"nrfjprog: {nrf.nrfjprog_exe}\")\n    print(f\"J-Link: {nrf.jlink_exe}\")\n    print(f\"أدوات Nordic: {nrf.nrf_tools_path}\")\n    print(f\"\\n🔗 اتصال الجهاز: {nrf.is_connected()}\")\n    print(f\"📋 معلومات الجهاز: {nrf.get_device_info()}\")\n
